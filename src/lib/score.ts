@@ -9,7 +9,7 @@
  *  - Företagets betalning eller ägare finns inte med som indata.
  *  - Varje justering ger en anledning som visas publikt.
  */
-export const FORMULA_VERSION = "1.0";
+export const FORMULA_VERSION = "1.1";
 
 export const RULES = {
   /** Lägsta vikt ett publicerat omdöme kan få. Aldrig noll. */
@@ -27,9 +27,10 @@ export const RULES = {
   patternSpecificRelief: 0.5,
   abuseFactor: 0.6,
   duplicateFactor: 0.5,
-  carrierFactor: 0.4,
+  /** Felet låg hos någon annan: fraktbolaget, betaltjänsten eller ett annat företag. */
+  outsideFactor: 0.4,
   deliveryUnclearFactor: 0.7,
-  /** Andel av företagsbetyget som tas från vara/service när fraktbolaget orsakade problemet. */
+  /** Andel av företagsbetyget som tas från vara/service när någon annan orsakade problemet. */
   aspectShare: 0.6,
   halfLifeDays: 540,
   priorMean: 3.5,
@@ -37,7 +38,8 @@ export const RULES = {
   minReviewsForScore: 5,
 } as const;
 
-export const CAUSES = ["product", "service", "delivery", "other"] as const;
+/** external = något företaget inte styr över, till exempel betaltjänsten, eller att omdömet egentligen gäller ett annat företag. */
+export const CAUSES = ["product", "service", "delivery", "external", "other"] as const;
 export type Cause = (typeof CAUSES)[number];
 
 export type Analysis = {
@@ -81,12 +83,12 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const only = (topics: Cause[], t: Cause) => topics.length === 1 && topics[0] === t;
 
-/** Gäller omdömet bara leveransen? Kundens eget svar går före textanalysen. */
-export function isDeliveryOnly(r: Pick<ReviewInput, "rating" | "causes" | "analysis">): boolean {
-  if (r.causes.length) return only(r.causes, "delivery");
-  if (!r.analysis) return false;
-  return only(r.rating <= 3 ? r.analysis.negativeTopics : r.analysis.positiveTopics, "delivery");
-}
+/** Vad omdömet handlar om. Kundens eget svar går före textanalysen. */
+const topicsOf = (r: Pick<ReviewInput, "rating" | "causes" | "analysis">): Cause[] =>
+  r.causes.length ? r.causes : ((r.rating <= 3 ? r.analysis?.negativeTopics : r.analysis?.positiveTopics) ?? []);
+
+/** Gäller omdömet bara leveransen? Då räknas det i leveransbetyget. */
+export const isDeliveryOnly = (r: Pick<ReviewInput, "rating" | "causes" | "analysis">): boolean => only(topicsOf(r), "delivery");
 
 /** Vem ansvarar? Fakta om frakten går före texten. */
 export function deliveryResponsibility(
@@ -146,28 +148,29 @@ export function weighReview(r: ReviewInput): Weighted {
       text: "Samma text finns i ett tidigare omdöme.",
     });
 
-  if (isDeliveryOnly(r)) {
-    const { who, basis } = deliveryResponsibility(r.facts, r.analysis);
+  // Bara sådant som någon annan kan ha orsakat. Nämns även varan eller servicen räknas omdömet fullt.
+  const topics = topicsOf(r);
+  if (topics.length && topics.every((t) => t === "delivery" || t === "external")) {
+    const delivery = topics.includes("delivery");
+    const { who, basis } = delivery ? deliveryResponsibility(r.facts, r.analysis) : { who: "external" as const, basis: "text" as const };
     const aspects = [r.productRating, r.serviceRating].filter((x): x is number => x !== null);
-    const source = basis === "facts" ? "enligt säljarens fraktdata" : "enligt kundens text";
-    if (who === "carrier" && aspects.length) {
+    const what = who === "external" ? "något som företaget inte styr över, enligt kunden"
+      : `fraktbolaget, ${basis === "facts" ? "enligt säljarens fraktdata" : "enligt kundens text"}`;
+    const also = only(topics, "delivery") ? " Leveransen räknas fullt i leveransbetyget." : "";
+    if ((who === "carrier" || who === "external") && aspects.length) {
       storeRating = RULES.aspectShare * mean(aspects) + (1 - RULES.aspectShare) * r.rating;
       reasons.push({
-        code: "carrier_aspects",
+        code: `${who}_aspects`,
         factor: 1,
-        text: `Omdömet gäller fraktbolaget, ${source}. Företaget bedöms mest på kundens betyg för vara och service. Leveransen räknas i leveransbetyget.`,
+        text: `Omdömet gäller ${what}. Företaget bedöms mest på kundens betyg för vara och service.${also}`,
       });
-    } else if (who === "carrier") {
-      reasons.push({
-        code: "carrier",
-        factor: RULES.carrierFactor,
-        text: `Omdömet gäller fraktbolaget, ${source}. Det räknas mindre för företaget och fullt i leveransbetyget.`,
-      });
+    } else if (who === "carrier" || who === "external") {
+      reasons.push({ code: who, factor: RULES.outsideFactor, text: `Omdömet gäller ${what}. Det räknas mindre för företaget.${also}` });
     } else if (who === "unclear") {
       reasons.push({
         code: "delivery_unclear",
         factor: RULES.deliveryUnclearFactor,
-        text: "Omdömet gäller bara leveransen och det är oklart vem som ansvarar. Det räknas fullt i leveransbetyget.",
+        text: `Omdömet gäller leveransen och det är oklart vem som ansvarar.${also}`,
       });
     }
   }

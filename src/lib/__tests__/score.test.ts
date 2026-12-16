@@ -57,7 +57,7 @@ describe("leverans", () => {
   });
   it("utan delbetyg sänks vikten", () => {
     const a = analysis({ negativeTopics: ["delivery"], positiveTopics: ["product"], deliveryFault: "carrier" });
-    expect(weighReview(review({ rating: 2, analysis: a })).weight).toBe(RULES.carrierFactor);
+    expect(weighReview(review({ rating: 2, analysis: a })).weight).toBe(RULES.outsideFactor);
   });
   it("företaget skickade för sent: räknas fullt", () => {
     const facts = { ...late, shippedAt: d("2026-12-09") };
@@ -73,7 +73,27 @@ describe("leverans", () => {
   });
   it("beröm enbart för fraktbolaget räknas också mindre", () => {
     const a = analysis({ positiveTopics: ["delivery"], deliveryFault: "carrier" });
-    expect(weighReview(review({ rating: 5, analysis: a })).weight).toBe(RULES.carrierFactor);
+    expect(weighReview(review({ rating: 5, analysis: a })).weight).toBe(RULES.outsideFactor);
+  });
+});
+
+describe("något företaget inte styr över", () => {
+  it("bra e-handlare, krånglig betaltjänst: företaget bedöms mest på vara och service", () => {
+    const w = weighReview(review({ rating: 1, causes: ["external"], productRating: 5, serviceRating: 4 }));
+    expect(w.storeRating).toBeCloseTo(0.6 * 4.5 + 0.4);
+    expect(w).toMatchObject({ weight: 1, reasons: [{ code: "external_aspects" }] });
+  });
+  it("utan delbetyg sänks vikten, åt båda håll", () => {
+    expect(weighReview(review({ analysis: analysis({ negativeTopics: ["external"] }) })).weight).toBe(RULES.outsideFactor);
+    expect(weighReview(review({ rating: 5, analysis: analysis({ positiveTopics: ["external"] }) })).weight).toBe(RULES.outsideFactor);
+  });
+  it("nämns även service räknas omdömet fullt", () => {
+    expect(weighReview(review({ analysis: analysis({ negativeTopics: ["external", "service"] }) })).weight).toBe(1);
+    expect(weighReview(review({ causes: ["external", "product"] })).weight).toBe(1);
+  });
+  it("ursäktar inte en leverans som företaget själv orsakade", () => {
+    const facts = { ...noFacts, promisedShipBy: d("2026-12-02"), shippedAt: d("2026-12-09") };
+    expect(weighReview(review({ causes: ["delivery", "external"], facts })).weight).toBe(1);
   });
 });
 
