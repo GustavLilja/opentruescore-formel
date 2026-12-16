@@ -19,7 +19,7 @@ describe("missnöjda kunder", () => {
   it("arg men konkret räknas fullt", () => {
     expect(weighReview(review({ analysis: analysis({ hostility: 2, specificity: 2 }) })).weight).toBe(1);
   });
-  it("otur med dåliga butiker straffas inte: andra tycker likadant", () => {
+  it("otur med dåliga företag straffas inte: andra tycker likadant", () => {
     expect(patternReduction(Array(12).fill(-0.3), -0.3)).toBe(0);
   });
   it("för få omdömen ger ingen slutsats", () => {
@@ -50,7 +50,7 @@ describe("leverans", () => {
     promisedShipBy: d("2026-12-02"), shippedAt: d("2026-12-01"),
     promisedDeliveryBy: d("2026-12-05"), deliveredAt: d("2026-12-12"),
   };
-  it("gott vin, dålig leverans: butiken bedöms mest på vinet", () => {
+  it("gott vin, dålig leverans: företaget bedöms mest på vinet", () => {
     const w = weighReview(review({ rating: 2, causes: ["delivery"], productRating: 5, serviceRating: 5, facts: late }));
     expect(w.storeRating).toBeCloseTo(3.8);
     expect(w.weight).toBe(1);
@@ -59,11 +59,11 @@ describe("leverans", () => {
     const a = analysis({ negativeTopics: ["delivery"], positiveTopics: ["product"], deliveryFault: "carrier" });
     expect(weighReview(review({ rating: 2, analysis: a })).weight).toBe(RULES.carrierFactor);
   });
-  it("butiken skickade för sent: räknas fullt", () => {
+  it("företaget skickade för sent: räknas fullt", () => {
     const facts = { ...late, shippedAt: d("2026-12-09") };
     expect(weighReview(review({ causes: ["delivery"], facts })).weight).toBe(1);
   });
-  it("dålig packning är butikens ansvar även när frakten blev sen", () => {
+  it("dålig packning är företagets ansvar även när frakten blev sen", () => {
     const a = analysis({ negativeTopics: ["delivery"], deliveryFault: "store" });
     expect(weighReview(review({ analysis: a, facts: late })).weight).toBe(1);
   });
@@ -77,7 +77,7 @@ describe("leverans", () => {
   });
 });
 
-describe("butiksbetyg", () => {
+describe("företagsbetyg", () => {
   const now = d("2026-12-16");
   const many = (n: number, storeRating: number, createdAt = now) => Array.from({ length: n }, () => ({ weight: 1, storeRating, createdAt }));
   it("inget betyg med för få omdömen", () => expect(storeScore(many(4, 5), now)).toBeNull());

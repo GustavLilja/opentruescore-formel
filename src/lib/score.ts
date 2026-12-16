@@ -6,7 +6,7 @@
  *
  * Grundregler:
  *  - Ett lågt betyg sänker aldrig vikten i sig. Bara mönster gör det, och reglerna gäller åt båda håll.
- *  - Butikens betalning eller ägare finns inte med som indata.
+ *  - Företagets betalning eller ägare finns inte med som indata.
  *  - Varje justering ger en anledning som visas publikt.
  */
 export const FORMULA_VERSION = "1.0";
@@ -16,7 +16,7 @@ export const RULES = {
   floor: 0.2,
   /** Recensentmönster: så många jämförbara omdömen krävs innan vi drar någon slutsats. */
   patternMinReviews: 5,
-  /** En butik är jämförbar först när så här många ANDRA har betygsatt den. */
+  /** Ett företag är jämförbart först när så här många ANDRA har betygsatt den. */
   patternMinOthers: 5,
   /** Snittavvikelse från andra kunder, i stjärnor, där mönstret börjar räknas. */
   patternMinDeviation: 1,
@@ -29,7 +29,7 @@ export const RULES = {
   duplicateFactor: 0.5,
   carrierFactor: 0.4,
   deliveryUnclearFactor: 0.7,
-  /** Andel av butiksbetyget som tas från vara/service när fraktbolaget orsakade problemet. */
+  /** Andel av företagsbetyget som tas från vara/service när fraktbolaget orsakade problemet. */
   aspectShare: 0.6,
   halfLifeDays: 540,
   priorMean: 3.5,
@@ -67,9 +67,9 @@ export type ReviewInput = {
   serviceRating: number | null;
   analysis: Analysis | null;
   facts: DeliveryFacts;
-  /** Recensentens avvikelser mot andra kunders snitt, en per jämförbar butik (inklusive denna). */
+  /** Recensentens avvikelser mot andra kunders snitt, en per jämförbart företag (inklusive detta). */
   deviations: number[];
-  /** Detta omdömes avvikelse, null om butiken har för få andra omdömen. */
+  /** Detta omdömes avvikelse, null om företaget har för få andra omdömen. */
   ownDeviation: number | null;
   duplicateText: boolean;
 };
@@ -95,7 +95,7 @@ export function deliveryResponsibility(
 ): { who: "store" | "carrier" | "unclear"; basis: "facts" | "text" | "none" } {
   const { promisedShipBy, shippedAt, promisedDeliveryBy, deliveredAt } = facts;
   if (promisedShipBy && shippedAt && shippedAt > promisedShipBy) return { who: "store", basis: "facts" };
-  // Dålig packning eller fel vara är butikens ansvar även om paketet skickades i tid.
+  // Dålig packning eller fel vara är företagets ansvar även om paketet skickades i tid.
   if (analysis?.deliveryFault === "store") return { who: "store", basis: "text" };
   if (promisedShipBy && shippedAt && promisedDeliveryBy && deliveredAt && deliveredAt > promisedDeliveryBy)
     return { who: "carrier", basis: "facts" };
@@ -103,7 +103,7 @@ export function deliveryResponsibility(
   return { who: "unclear", basis: "none" };
 }
 
-/** 0–patternMaxReduction. Jämför med andra kunder i samma butiker, så att otur med dåliga butiker inte straffas. */
+/** 0–patternMaxReduction. Jämför med andra kunder i samma företag, så att otur med dåliga företag inte straffas. */
 export function patternReduction(deviations: number[], ownDeviation: number | null): number {
   if (deviations.length < RULES.patternMinReviews || ownDeviation === null) return 0;
   const avg = mean(deviations);
@@ -129,7 +129,7 @@ export function weighReview(r: ReviewInput): Weighted {
       code: "pattern",
       factor: 1 - reduction,
       text:
-        `Recensenten sätter nästan alltid ${r.ownDeviation! < 0 ? "lägre" : "högre"} betyg än andra kunder i samma butiker.` +
+        `Recensenten sätter nästan alltid ${r.ownDeviation! < 0 ? "lägre" : "högre"} betyg än andra kunder i samma företag.` +
         (specific ? " Avdraget är halverat eftersom texten är konkret." : ""),
     });
   }
@@ -149,19 +149,19 @@ export function weighReview(r: ReviewInput): Weighted {
   if (isDeliveryOnly(r)) {
     const { who, basis } = deliveryResponsibility(r.facts, r.analysis);
     const aspects = [r.productRating, r.serviceRating].filter((x): x is number => x !== null);
-    const source = basis === "facts" ? "enligt butikens fraktdata" : "enligt kundens text";
+    const source = basis === "facts" ? "enligt säljarens fraktdata" : "enligt kundens text";
     if (who === "carrier" && aspects.length) {
       storeRating = RULES.aspectShare * mean(aspects) + (1 - RULES.aspectShare) * r.rating;
       reasons.push({
         code: "carrier_aspects",
         factor: 1,
-        text: `Omdömet gäller fraktbolaget, ${source}. Butiken bedöms mest på kundens betyg för vara och service. Leveransen räknas i leveransbetyget.`,
+        text: `Omdömet gäller fraktbolaget, ${source}. Företaget bedöms mest på kundens betyg för vara och service. Leveransen räknas i leveransbetyget.`,
       });
     } else if (who === "carrier") {
       reasons.push({
         code: "carrier",
         factor: RULES.carrierFactor,
-        text: `Omdömet gäller fraktbolaget, ${source}. Det räknas mindre för butiken och fullt i leveransbetyget.`,
+        text: `Omdömet gäller fraktbolaget, ${source}. Det räknas mindre för företaget och fullt i leveransbetyget.`,
       });
     } else if (who === "unclear") {
       reasons.push({
